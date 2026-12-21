@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CompletedSession } from './progress';
 
 export type Tone = 0 | 1 | 2;
 export type LearningCategory = 'grammar' | 'vocabulary' | 'pronunciation' | 'other';
@@ -10,23 +11,41 @@ export type AccountData = {
   level: string;
   tone: Tone;
   sessionCount: number;
+  completedSessions: CompletedSession[];
   memory: MemoryItem[];
 };
+
+// Fetch all owner-scoped records in bounded pages, so neither search nor streak
+// silently stops at the previous 50-record / PostgREST default limit.
+const PAGE_SIZE = 200;
+type QueryPage<T> = { data: T[] | null; error: unknown };
+async function readPages<T>(fetchPage: (from: number, to: number) => PromiseLike<QueryPage<T>>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await fetchPage(from, from + PAGE_SIZE - 1);
+    if (error || !data) throw new Error('Não foi possível carregar seus dados.');
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) return rows;
+  }
+}
 
 export async function getAccountData(client: SupabaseClient, userId: string): Promise<AccountData> {
   const [profile, sessions, memory] = await Promise.all([
     client.from('catty_profiles').select('username,level,tone').eq('user_id', userId).maybeSingle(),
-    client.from('practice_sessions').select('id', { count: 'exact', head: true }).eq('user_id', userId).not('ended_at', 'is', null),
-    client.from('catty_learning_memory').select('id,original,corrected,category,created_at')
-      .eq('user_id', userId).order('created_at', { ascending: false }).limit(50),
+    readPages<CompletedSession>((from, to) => client.from('practice_sessions').select('ended_at')
+      .eq('user_id', userId).not('ended_at', 'is', null)
+      .order('ended_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
+    readPages<MemoryItem>((from, to) => client.from('catty_learning_memory').select('id,original,corrected,category,created_at')
+      .eq('user_id', userId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
   ]);
-  if (profile.error || sessions.error || memory.error) throw new Error('Não foi possível carregar seus dados.');
+  if (profile.error) throw new Error('Não foi possível carregar seus dados.');
   return {
     username: profile.data?.username ?? null,
     level: profile.data?.level ?? 'A1',
     tone: profile.data?.tone === 0 || profile.data?.tone === 2 ? profile.data.tone : 1,
-    sessionCount: sessions.count ?? 0,
-    memory: memory.data as MemoryItem[],
+    sessionCount: sessions.length,
+    completedSessions: sessions,
+    memory,
   };
 }
 
