@@ -55,6 +55,9 @@ function stageRequest(req,res){
      res.writeHead(303,{'Location':'/','Set-Cookie':'catty_stage='+gateCookie+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600'}).end();
    });return;
  }
+ if(url.pathname==='/__katy_config'&&req.method==='GET'){
+   return res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify({publishableKey:anon}));
+ }
  // Cadastro, recuperação e admin são validados no roteiro local; não são expostos na prévia mobile.
  if(/^\/auth\/v1\/(?:signup|recover|otp|admin|resend|verify)(?:\/|$)/.test(url.pathname))return res.writeHead(403).end('Use a conta fictícia de teste.');
  const port=/^\/(?:auth|rest)\/v1(?:\/|$)/.test(url.pathname)?ports.gateway:ports.app;
