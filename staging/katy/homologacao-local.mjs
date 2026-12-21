@@ -1,7 +1,7 @@
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {spawn, execFileSync} from 'node:child_process';
 import {createServer, request} from 'node:http';
-import {readFile, mkdtemp, appendFile} from 'node:fs/promises';
+import {readFile, mkdtemp, appendFile, cp, writeFile, rename} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ if(publicURL)assert.equal(publicURL.protocol,'https:');
 const invite=online?process.env.CATTY_STAGE_INVITE||'':'';
 if(online){assert(invite.length>=24,'Configure CATTY_STAGE_INVITE (24 caracteres ou mais).');assert((process.env.CATTY_DEMO_PASSWORD||'').length>=16,'Configure CATTY_DEMO_PASSWORD (16 caracteres ou mais).');}
 const gateCookie=randomBytes(32).toString('hex');
-let stageHttp;
+let stageHttp, stageReady=false;
 const same=(a,b)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)};
 
 const pw=randomBytes(24).toString('hex'), jwt=randomBytes(40).toString('hex');
@@ -35,13 +35,14 @@ function run(logName,bin,args,env={},cwd=root) {
  return proc;
 }
 async function ready(url) {
- for(let i=0;i<55;i++){try{if((await fetch(url,{signal:AbortSignal.timeout(700)})).ok)return}catch{} await new Promise(r=>setTimeout(r,250));}
+ for(let i=0;i<100;i++){try{if((await fetch(url,{signal:AbortSignal.timeout(700)})).ok)return}catch{} await new Promise(r=>setTimeout(r,250));}
  throw Error('Serviço indisponível: '+url);
 }
 const routes={'/auth/v1':ports.auth,'/rest/v1':ports.rest};
 function stageRequest(req,res){
  const url=new URL(req.url,publicURL);
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Robots-Tag','noindex, nofollow');res.setHeader('Referrer-Policy','no-referrer');
+ if(!stageReady)return res.writeHead(503,{'Content-Type':'application/json','Retry-After':'5'}).end('{"ok":false,"environment":"test"}');
  if(url.pathname==='/__health')return res.writeHead(200,{'Content-Type':'application/json'}).end('{"ok":true,"environment":"test"}');
  const check=String(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('catty_stage='))?.slice(12)||'';
  if(!same(check,gateCookie)){
@@ -61,7 +62,30 @@ function stageRequest(req,res){
  up.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()});req.pipe(up);
 }
 
+async function preparePreviewAssets(){
+ const dest=join(app,'dist');
+ await cp(join(app,'dist-template'),dest,{recursive:true});
+ const entry=join(dest,'index.html');
+ const html=await readFile(entry,'utf8');
+ const original=html.match(/src="(\/assets\/[a-zA-Z0-9_-]+\.js)"/)?.[1];
+ assert(original,'Entrada JS do build não encontrada.');
+ const originalFile=join(dest,original.slice(1));
+ const js=await readFile(originalFile,'utf8');
+ const placeholderOrigin='https://katy-preview-config.invalid';
+ const placeholderKey='katy-preview-public-anon-placeholder';
+ assert(js.includes(placeholderOrigin)&&js.includes(placeholderKey),'Configuração pública de homologação ausente no build.');
+ // Only the public anon key is used in browser assets. Rename the asset to avoid PWA stale caches.
+ const target=original.replace(/\.js$/,'-'+randomBytes(6).toString('hex')+'.js');
+ await rename(originalFile,join(dest,target.slice(1)));
+ await writeFile(join(dest,target.slice(1)),js.replaceAll(placeholderOrigin,publicURL.origin).replaceAll(placeholderKey,anon));
+ await writeFile(entry,html.replaceAll(original,target));
+}
+
 try {
+ if(online){
+   stageHttp=createServer(stageRequest);
+   await new Promise((resolve,reject)=>{stageHttp.once('error',reject);stageHttp.listen(Number(process.env.PORT||10000),process.env.CATTY_STAGE_BIND||'0.0.0.0',resolve)});
+ }
  await pg.initialise();
  await appendFile(join(tmp,'db','postgresql.conf'), "\nunix_socket_directories = ''\nlisten_addresses = '127.0.0.1'\n");
  await pg.start();
@@ -92,7 +116,8 @@ try {
  run('rest','./bin/postgrest',[],{PGRST_DB_URI:database('authenticator'),PGRST_DB_SCHEMAS:'public',PGRST_DB_ANON_ROLE:'anon',PGRST_JWT_SECRET:jwt,PGRST_SERVER_HOST:'127.0.0.1',PGRST_SERVER_PORT:String(ports.rest)});
  await ready(uri(ports.gateway)+'/rest/v1/');
  const appEnv={NODE_ENV:'production',PORT:String(ports.app),DEV_GUEST_MODE:'false',ALLOWED_ORIGINS:publicURL?uri(ports.app)+','+publicURL.origin:uri(ports.app),SUPABASE_URL:uri(ports.gateway),SUPABASE_PUBLISHABLE_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,VITE_SUPABASE_URL:publicURL?.origin||uri(ports.gateway),VITE_SUPABASE_PUBLISHABLE_KEY:anon,GEMINI_API_KEY:''};
- execFileSync('npm',['run','build'],{cwd:app,env:{...process.env,...appEnv},stdio:'ignore'});
+ if(online) await preparePreviewAssets();
+ else execFileSync('npm',['run','build'],{cwd:app,env:{...process.env,...appEnv},stdio:'ignore'});
  run('catty',process.execPath,['--import','tsx','server/index.ts'],appEnv,app);
  await ready(uri(ports.app)+'/api/health');
  async function http(port,path,method='GET',body,token=anon,extra={}) {
@@ -153,8 +178,7 @@ try {
  assert.equal(noGemini.status,503,'Voz sem credencial deve falhar com código controlado');
  console.log('OK: indisponibilidade da voz retorna 503 sem credencial. Gemini real não testado.');
  if(online){
-   stageHttp=createServer(stageRequest);
-   await new Promise((resolve,reject)=>{stageHttp.once('error',reject);stageHttp.listen(Number(process.env.PORT||10000),process.env.CATTY_STAGE_BIND||'0.0.0.0',resolve)});
+   stageReady=true;
    console.log('Prévia restrita disponível; sem Gemini e sem e-mail externo.');
    await new Promise(r=>{process.once('SIGINT',r);process.once('SIGTERM',r);});
  }

@@ -13,4 +13,7 @@ cp -- "$base"/{index.html,tsconfig.json,vite.config.ts} "$app/"
 cp -a -- "$base"/{public,src,server,supabase} "$app/"
 cp -- "$base/scripts/generate-pwa-icons.cjs" "$app/scripts/"
 cp -a -- overlay/. "$app/"
-(cd "$app" && npm ci --ignore-scripts)
+(cd "$app" && npm ci --ignore-scripts && \
+  VITE_SUPABASE_URL=https://katy-preview-config.invalid VITE_SUPABASE_PUBLISHABLE_KEY=katy-preview-public-anon-placeholder npm run build)
+rm -rf -- "$app/dist-template"
+mv -- "$app/dist" "$app/dist-template"
