@@ -9,7 +9,8 @@ import InstallApp from './InstallApp';
 import {registerCattyPwa} from './pwa';
 import {CattyAuth} from './CattyAuth';
 import {CattyModal} from './CattyModal';
-import {getAccountData,saveAccountPreferences,claimUsername,clearLearningMemory,saveLearningCorrection,type LearningCategory} from './lib/catty/account-data';
+import ProgressPage from './ProgressPage';
+import {getAccountData,saveAccountPreferences,claimUsername,clearLearningMemory,saveLearningCorrection,type LearningCorrection} from './lib/catty/account-data';
 const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const recoveryReturn=new URLSearchParams(window.location.hash.slice(1)).get('type')==='recovery';
 const supabase=url&&key?createClient(url,key):null;
@@ -24,7 +25,9 @@ const [account,setAccount]=useState<Awaited<ReturnType<typeof getAccountData>>|n
 const [accountError,setAccountError]=useState('');
 const [accountBusy,setAccountBusy]=useState(false);
 const [accountNotice,setAccountNotice]=useState('');
-const [clearOpen,setClearOpen]=useState(false);
+const accountMutation=useRef(false);
+const accountRead=useRef(0);
+const [accountLoading,setAccountLoading]=useState(false);
 const [privacyOpen,setPrivacyOpen]=useState(false);
 const [privacySeen,setPrivacySeen]=useState(false);
 const activeOwner=useRef<string|null>(null);
@@ -51,7 +54,7 @@ const finishPractice=async(id:string,owner:string,version:number)=>{
   const {error}=await client.from('practice_sessions').update({ended_at:new Date().toISOString()}).eq('id',id).eq('user_id',owner);
   if(scope.current!==version)return;
   if(error){setAccountError('Não foi possível registrar o encerramento da prática.');return;}
-  const data=await getAccountData(client,owner);if(scope.current===version)setAccount(data);
+  await refreshAccount(owner,version);
  }catch{if(scope.current===version)setAccountError('Verifique a conexão para atualizar seu progresso.');}
 };
 const stop=()=>{starting.current=false;setConnecting(false);const id=sessionId.current,owner=activeOwner.current,version=scope.current,ready=sessionReady.current;
@@ -62,25 +65,54 @@ useLayoutEffect(()=>{
  if(activeOwner.current===userId)return;
  sessionId.current=null; sessionReady.current=false; activeOwner.current=userId; scope.current++;
  // Account switches must not display a previous learner's data.
- stop();setStatus('Pronta para começar');setAccount(null);setAccountError('');setAccountNotice('');setAccountBusy(false);setClearOpen(false);setPrivacyOpen(false);setPrivacySeen(false);setLines([]);setDraft('');setLevel('A1');setToneLevel(1);
+ stop();setStatus('Pronta para começar');setAccount(null);setAccountError('');setAccountNotice('');setAccountBusy(false);accountMutation.current=false;accountRead.current++;setAccountLoading(false);setPrivacyOpen(false);setPrivacySeen(false);setLines([]);setDraft('');setLevel('A1');setToneLevel(1);
 },[userId]);
+const refreshAccount=async(owner:string,version:number):Promise<'loaded'|'failed'|'superseded'>=>{
+ if(!supabase||scope.current!==version||activeOwner.current!==owner)return 'superseded';
+ const request=++accountRead.current;
+ setAccountLoading(true);setAccountError('');
+ try{
+   const data=await getAccountData(supabase,owner);
+   if(scope.current!==version||accountRead.current!==request)return 'superseded';
+   setAccount(data);setLevel(data.level);setToneLevel(data.tone);
+   return 'loaded';
+ }catch{
+   if(scope.current!==version||accountRead.current!==request)return 'superseded';
+   setAccountError('Não foi possível carregar seu progresso. Verifique a conexão e tente novamente.');
+   return 'failed';
+ }finally{if(scope.current===version&&accountRead.current===request)setAccountLoading(false);}
+};
 useEffect(()=>{
  if(!supabase||!userId)return;
- let cancelled=false;
- getAccountData(supabase,userId).then(data=>{if(!cancelled){setAccount(data);setLevel(data.level);setToneLevel(data.tone);}},()=>{if(!cancelled)setAccountError('Não foi possível carregar seu progresso. A prática continua disponível.');});
- return()=>{cancelled=true};
+ void refreshAccount(userId,scope.current);
+ return()=>{accountRead.current++;};
 },[userId]);
-const updateAccount=async(action:()=>Promise<unknown>,message:string)=>{
- if(!userId||!supabase||accountBusy)return;
+const updateAccount=async(action:()=>Promise<unknown>,message:string):Promise<boolean>=>{
+ if(!userId||!supabase||accountMutation.current)return false;
  const version=scope.current;
+ accountMutation.current=true;
  setAccountBusy(true);setAccountError('');setAccountNotice('');
  try{
    await action();
-   if(scope.current!==version)return;
-   const data=await getAccountData(supabase,userId);
-   if(scope.current===version){setAccount(data);setLevel(data.level);setToneLevel(data.tone);setAccountNotice(message);}
- }catch{if(scope.current===version)setAccountError('Não foi possível salvar. Confira a conexão e tente novamente. Para o nome de usuário, tente outra opção.');}
- finally{if(scope.current===version)setAccountBusy(false);}
+   if(scope.current!==version)return false;
+   setAccountNotice(message);
+   const refreshed=await refreshAccount(userId,version);
+   if(scope.current===version&&refreshed==='failed'){setAccount(null);setAccountError('Alteração salva, mas não foi possível atualizar o progresso. Tente carregar novamente.');}
+   return true;
+ }catch{
+   if(scope.current===version)setAccountError('Não foi possível salvar. Confira a conexão e tente novamente. Para o nome de usuário, tente outra opção.');
+   return false;
+ }finally{if(scope.current===version){accountMutation.current=false;setAccountBusy(false);}}
+};
+const addCorrection=(correction:LearningCorrection)=>{
+ if(!supabase||!userId)return Promise.resolve(false);
+ const client=supabase;
+ return updateAccount(()=>saveLearningCorrection(client,userId,correction),'Correção salva.');
+};
+const deleteMemory=()=>{
+ if(!supabase||!userId)return Promise.resolve(false);
+ const client=supabase;
+ return updateAccount(()=>clearLearningMemory(client,userId),'Memória excluída.');
 };
 const setPreferences=(nextLevel:string,nextTone:0|1|2)=>{
  if(supabase&&userId){const client=supabase;void updateAccount(()=>saveAccountPreferences(client,userId,{level:nextLevel,tone:nextTone}),'Preferências salvas.');}
@@ -116,24 +148,17 @@ const toggleMute=()=>{const next=!muted;voice.current?.setMuted(next);setMuted(n
 const signIn=()=>{setLoginRequired(false);setAuthOpen(true);};
 const signOut=async()=>{stop();setLines([]);setDraft('');setLevel('A1');setToneLevel(1);setError('');const result=await supabase?.auth.signOut({scope:'local'});if(result?.error)setError('Não foi possível sair da conta. Tente novamente.');};
 const sendText=(event:React.FormEvent)=>{event.preventDefault();const text=draft.trim();if(!text||!active||!voice.current)return;voice.current.sendText(text);setLines(v=>[...v,{who:'Você',text}]);setDraft('')};
-return <main className={active||lines.length?'has-conversation':''}>
+return <main className={[active||lines.length?'has-conversation':'',view==='progress'?'progress-shell':''].join(' ')}>
 <header><a className="brand" href="#" aria-label="Catty minhaAmiga" onClick={e=>{e.preventDefault();setView('home')}}><strong>Catty<Heart fill="currentColor" size={20}/></strong><span>minhaAmiga</span></a><div className="header-actions"><span className="access-label">{guestMode?'Modo visitante':userId?'Conectada':'English by voice'}</span><InstallApp/><button className="icon-button" aria-label="Configurações" onClick={()=>setSettingsOpen(true)}><Settings size={23}/></button></div></header>
 
-{view==='home'?<div className="conversation-layout"><section className="companion" aria-label="Conversa com Catty"><div className="welcome-bubble"><p>{active?(talking?'Ouvindo a Catty...':thinking?'Catty pensando...':listening?'Catty está ouvindo. Pode falar!':"Tô aqui. Pode falar!"):(lines.length?'Bora continuar a conversa?':'Bora praticar inglês?')}<br/>{active?(talking?'Fala depois que ela terminar.':thinking?'Um instante...':listening?'Uma frase de cada vez.':"Tô aqui."):(lines.length?'Fala alguma coisa aí.':'Fala alguma coisa aí.')}</p><Volume2 size={20} aria-hidden="true"/></div><div className={'cat-scene '+(talking?'is-speaking':thinking?'is-thinking':listening&&active?'is-listening':'')} aria-live="polite"><img src="/catty.png" alt="Catty, gatinha de pelagem creme e olhos castanhos com uma coleira de coração" draggable={false}/><div className="cat-status"><span className={'status-dot '+(talking?'speaking':thinking?'thinking':listening&&active?'listening':'idle')}/><span>{connecting?'Conectando...':talking?'Falando':thinking?'Pensando':listening&&active?'Ouvindo':'Pronta'}</span></div></div><div className="voice-controls"><div className="control-row"><button className="icon-button secondary-control" aria-label={muted?'Ativar microfone':'Silenciar microfone'} disabled={!active} onClick={toggleMute}>{muted?<MicOff/>:<Mic/>}</button><button className={'record-button '+(active?'recording':'')} disabled={!accessReady||(!guestMode&&!!supabase&&!authReady)||connecting} onClick={active?stop:start} aria-label={active?'Encerrar conversa':'Começar conversa'}>{active?<Square fill="currentColor" size={28}/>:<Mic size={35}/>}</button><button className="icon-button secondary-control" aria-label="Configurar nível de inglês" onClick={()=>setSettingsOpen(true)}><Settings size={22}/></button></div><p className="control-caption">{connecting?'Conectando…':active?'Toque para encerrar':'Toque para falar'}<span>{active?status:'(em inglês)'}</span></p><p className="connection-state" role="status"><i className={active?'online':''}/>{accessReady?status:'Preparando a Catty…'}</p></div></section><section className="chat" aria-label="Conversa e transcrição"><div className="chat-header"><img src="/catty.png" alt=""/><div><h1>Catty <span className={active?'online-dot':'offline-dot'}/></h1><p>{active?'Online · ouvindo você':'Sua amiga para praticar inglês'}</p></div><span className="level-badge">{level}</span></div><div className="messages" role="log" aria-live="polite" aria-relevant="additions">{lines.length?lines.map((line,index)=><div className={'message '+(line.who==='Você'?'from-user':'from-catty')} key={index}>{line.who==='Catty'&&<img src="/catty.png" alt=""/>}<div><span className="speaker">{line.who}</span><p>{line.text}</p></div></div>):<div className="chat-empty"><Heart size={26}/><h2>Uma conversa de cada vez.</h2><p>Toque no microfone para começar.<br/>Suas falas e as respostas da Catty aparecem aqui.</p><span>English + Português · Sem filtro · 18+</span></div>}<div ref={messagesEnd}/></div><form className="composer" onSubmit={sendText}><Mic size={22}/><input aria-label="Mensagem para Catty" placeholder={active?'Fale ou escreva em inglês…':'Inicie a conversa para escrever…'} value={draft} disabled={!active} onChange={e=>setDraft(e.target.value)}/><button aria-label="Enviar mensagem" disabled={!active||!draft.trim()}><ArrowUp size={23}/></button></form></section></div>:<section className="information"><h1>{view==='progress'?'Seu progresso':'Seu perfil'}</h1>{view==='progress'?<><p>{userId?'Sua prática e as correções que você escolheu guardar.':'O que você praticou nesta visita.'}</p>
-<div className="stats">{userId?<div><strong>{account?.sessionCount??'—'}</strong><span>Sessões praticadas</span></div>:<><div><strong>{lines.filter(l=>l.who==='Você').length}</strong><span>Falas enviadas</span></div><div><strong>{lines.filter(l=>l.who==='Catty').length}</strong><span>Respostas da Catty</span></div></>}<div><strong>{level}</strong><span>Nível selecionado</span></div></div>
-{userId&&<div className="catty-account"><h2>Memória de aprendizagem</h2>{account?.memory.length?<ul>{account.memory.map(item=><li key={item.id}>{item.original} → <strong>{item.corrected}</strong> ({({'grammar':'Gramática','vocabulary':'Vocabulário','pronunciation':'Pronúncia','other':'Outro'})[item.category]})</li>)}</ul>:<p>{account?'Nenhuma correção salva.':'Memória ainda não carregada.'}</p>}
-{account&&supabase&&<form className="catty-auth-form" onSubmit={event=>{event.preventDefault();const target=event.currentTarget, form=new FormData(target), client=supabase;void updateAccount(async()=>{await saveLearningCorrection(client,userId,{original:String(form.get('original')??'').trim(),corrected:String(form.get('corrected')??'').trim(),category:String(form.get('category')??'other') as LearningCategory});target.reset()},'Correção salva.');}}>
-<label>Frase original<input name="original" required maxLength={160}/></label><label>Correção<input name="corrected" required maxLength={160}/></label><label>Categoria<select name="category"><option value="grammar">Gramática</option><option value="vocabulary">Vocabulário</option><option value="pronunciation">Pronúncia</option><option value="other">Outro</option></select></label><button className="text-button" disabled={accountBusy}>Guardar correção</button></form>}
-<button type="button" className="text-button" disabled={!account?.memory.length||accountBusy} onClick={()=>setClearOpen(true)}>Excluir memória</button>
-{accountError&&<p role="alert">{accountError}</p>}{accountNotice&&<p role="status">{accountNotice}</p>}</div>}
-{!userId&&<p>O histórico do modo visitante dura somente enquanto esta página estiver aberta.</p>}</>:<>
+{view==='home'?<div className="conversation-layout"><section className="companion" aria-label="Conversa com Catty"><div className="welcome-bubble"><p>{active?(talking?'Ouvindo a Catty...':thinking?'Catty pensando...':listening?'Catty está ouvindo. Pode falar!':"Tô aqui. Pode falar!"):(lines.length?'Bora continuar a conversa?':'Bora praticar inglês?')}<br/>{active?(talking?'Fala depois que ela terminar.':thinking?'Um instante...':listening?'Uma frase de cada vez.':"Tô aqui."):(lines.length?'Fala alguma coisa aí.':'Fala alguma coisa aí.')}</p><Volume2 size={20} aria-hidden="true"/></div><div className={'cat-scene '+(talking?'is-speaking':thinking?'is-thinking':listening&&active?'is-listening':'')} aria-live="polite"><img src="/catty.png" alt="Catty, gatinha de pelagem creme e olhos castanhos com uma coleira de coração" draggable={false}/><div className="cat-status"><span className={'status-dot '+(talking?'speaking':thinking?'thinking':listening&&active?'listening':'idle')}/><span>{connecting?'Conectando...':talking?'Falando':thinking?'Pensando':listening&&active?'Ouvindo':'Pronta'}</span></div></div><div className="voice-controls"><div className="control-row"><button className="icon-button secondary-control" aria-label={muted?'Ativar microfone':'Silenciar microfone'} disabled={!active} onClick={toggleMute}>{muted?<MicOff/>:<Mic/>}</button><button className={'record-button '+(active?'recording':'')} disabled={!accessReady||(!guestMode&&!!supabase&&!authReady)||connecting} onClick={active?stop:start} aria-label={active?'Encerrar conversa':'Começar conversa'}>{active?<Square fill="currentColor" size={28}/>:<Mic size={35}/>}</button><button className="icon-button secondary-control" aria-label="Configurar nível de inglês" onClick={()=>setSettingsOpen(true)}><Settings size={22}/></button></div><p className="control-caption">{connecting?'Conectando…':active?'Toque para encerrar':'Toque para falar'}<span>{active?status:'(em inglês)'}</span></p><p className="connection-state" role="status"><i className={active?'online':''}/>{accessReady?status:'Preparando a Catty…'}</p></div></section><section className="chat" aria-label="Conversa e transcrição"><div className="chat-header"><img src="/catty.png" alt=""/><div><h1>Catty <span className={active?'online-dot':'offline-dot'}/></h1><p>{active?'Online · ouvindo você':'Sua amiga para praticar inglês'}</p></div><span className="level-badge">{level}</span></div><div className="messages" role="log" aria-live="polite" aria-relevant="additions">{lines.length?lines.map((line,index)=><div className={'message '+(line.who==='Você'?'from-user':'from-catty')} key={index}>{line.who==='Catty'&&<img src="/catty.png" alt=""/>}<div><span className="speaker">{line.who}</span><p>{line.text}</p></div></div>):<div className="chat-empty"><Heart size={26}/><h2>Uma conversa de cada vez.</h2><p>Toque no microfone para começar.<br/>Suas falas e as respostas da Catty aparecem aqui.</p><span>English + Português · Sem filtro · 18+</span></div>}<div ref={messagesEnd}/></div><form className="composer" onSubmit={sendText}><Mic size={22}/><input aria-label="Mensagem para Catty" placeholder={active?'Fale ou escreva em inglês…':'Inicie a conversa para escrever…'} value={draft} disabled={!active} onChange={e=>setDraft(e.target.value)}/><button aria-label="Enviar mensagem" disabled={!active||!draft.trim()}><ArrowUp size={23}/></button></form></section></div>:view==='progress'?<ProgressPage key={userId??'visitor'} account={account} userId={userId} level={level} error={accountError} notice={accountNotice} busy={accountBusy} loading={!!userId&&(accountLoading||(!account&&!accountError))&&!account} guest={guestMode} visitCounts={{sent:lines.filter(line=>line.who==='Você').length,received:lines.filter(line=>line.who==='Catty').length}} onRetry={()=>{if(userId)void refreshAccount(userId,scope.current)}} onPractice={()=>setView('home')} onSignIn={signIn} onSave={addCorrection} onClear={deleteMemory}/>:<section className="information"><h1>Seu perfil</h1>
 <p>{guestMode?'Você está no modo visitante. Pode conversar sem criar uma conta.':userId?'Sua conta está conectada.':'Entre para usar uma conta.'}</p>
 {!guestMode&&<button className="text-button" onClick={userId?signOut:signIn}>{userId?<LogOut size={18}/>:<User size={18}/>} {userId?'Sair da conta':'Entrar'}</button>}
 {userId&&supabase&&<div className="catty-account"><p>{account?.username?`Seu usuário: @${account.username}`:'Escolha um usuário para também entrar sem digitar o e-mail.'}</p>
 <form className="catty-auth-form" onSubmit={event=>{event.preventDefault();const name=String(new FormData(event.currentTarget).get('username')??'').trim().toLowerCase(),client=supabase;void updateAccount(()=>claimUsername(client,userId,name),'Nome de usuário salvo.');}}>
 <label>Nome de usuário<input name="username" placeholder="ex: catty_ana" pattern="[A-Za-z0-9_]{3,24}" minLength={3} maxLength={24} autoCapitalize="none" required/></label><button className="text-button" disabled={accountBusy}>Salvar usuário</button></form><p>Use de 3 a 24 letras sem acento, números ou sublinhado.</p>
 {accountError&&<p role="alert">{accountError}</p>}{accountNotice&&<p role="status">{accountNotice}</p>}</div>}
-<p>English + Português · Conversação em tempo real.</p></>}</section>}
+<p>English + Português · Conversação em tempo real.</p></section>}
 
 {error&&<div className="error" role="alert">{error}{loginRequired&&<button className="text-button" onClick={()=>{setError('');signIn()}}>Entrar</button>}<button aria-label="Fechar aviso" onClick={()=>{setError('');setLoginRequired(false)}}><X size={18}/></button></div>}
 <nav aria-label="Navegação principal">{([{id:'home',label:'Início',Icon:Home},{id:'progress',label:'Progresso',Icon:ChartNoAxesColumn},{id:'profile',label:'Perfil',Icon:User}] as const).map(({id,label,Icon})=><button key={id} className={view===id?'selected':''} aria-current={view===id?'page':undefined} onClick={()=>setView(id)}><Icon size={23}/><span>{label}</span></button>)}</nav>
@@ -142,7 +167,6 @@ return <main className={active||lines.length?'has-conversation':''}>
 <label htmlFor="tone">Intensidade da Catty</label><select id="tone" value={toneLevel} disabled={active||connecting||accountBusy} onChange={e=>setPreferences(level,Number(e.target.value) as 0|1|2)}><option value={0}>Leve (mais didática)</option><option value={1}>Padrão (irônica e divertida)</option><option value={2}>Sem filtro (mais debochada)</option></select>
 <p>Personalidade: dá pra controlar aqui. Também dá pra pedir "pega mais leve" por voz.</p><button className="text-button" onClick={()=>{setSettingsOpen(false);setPrivacyOpen(true)}}>Privacidade das conversas</button>{accountError&&<p role="alert">{accountError}</p>}{accountNotice&&<p role="status">{accountNotice}</p>}<button className="text-button" onClick={()=>setSettingsOpen(false)}>Pronto</button></CattyModal>}
 {privacyOpen&&<CattyModal id="catty-privacy-title" title="Privacidade das conversas" onClose={()=>setPrivacyOpen(false)}><p>Durante a prática, áudio e mensagens são enviados ao Google Gemini para gerar a conversa. A Catty não guarda o áudio nem a transcrição integral. Para saber como o Google trata o conteúdo, consulte os <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">termos do Gemini</a>.</p><p>A conta guarda preferências, registros das sessões e as correções que você escolheu salvar. Revise e exclua as correções em Progresso. A IA pode cometer erros.</p><button className="text-button" onClick={()=>{setPrivacySeen(true);setPrivacyOpen(false)}}>Entendi</button></CattyModal>}
-{clearOpen&&userId&&supabase&&<CattyModal id="catty-clear-title" title="Excluir memória?" onClose={()=>setClearOpen(false)}><p>As correções guardadas serão apagadas. Suas preferências e a contagem de sessões não mudam.</p><button className="text-button" onClick={()=>{const client=supabase;setClearOpen(false);void updateAccount(()=>clearLearningMemory(client,userId),'Memória excluída.');}}>Confirmar exclusão</button></CattyModal>}
 </main>};createRoot(document.getElementById('root')!).render(window.location.pathname.replace(/\/$/, '') === '/landing' ? <CattyLanding appUrl='/' /> : <App/>);
 
 registerCattyPwa();
