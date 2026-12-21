@@ -25,6 +25,9 @@ export function createTickets() {
 }
 export function attachGeminiRelay(server:Server,tickets:ReturnType<typeof createTickets>,_instruction?:string){
  const wss=new WebSocketServer({noServer:true,maxPayload:32768});
+ const stageMax=Number(process.env.CATTY_STAGE_VOICE_MAX_SECONDS||0);
+ let stageActive=0;
+
  server.on('upgrade',(req,socket,head)=>{
   const url=new URL(req.url||'/', 'http://localhost');
   if(url.pathname!=='/api/live'){socket.destroy();return;}
@@ -48,13 +51,15 @@ export function attachGeminiRelay(server:Server,tickets:ReturnType<typeof create
   if(!allowed){socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');return;}
   const ticket=tickets.consume(url.searchParams.get('ticket')||'');
   if(!ticket){socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');return;}
+  if(stageMax>0&&stageActive>=1){socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');return;}
   wss.handleUpgrade(req,socket,head,peer=>{
+   if(stageMax>0)stageActive++;
    let live:Session|undefined,disposed=false,ready=false,setup=false;
    const send=(data:unknown)=>{if(peer.readyState===WebSocket.OPEN)peer.send(JSON.stringify(data))};
-   const cleanup=()=>{if(disposed)return;disposed=true;clearTimeout(timeout);clearTimeout(duration);live?.close()};
+   const cleanup=()=>{if(disposed)return;disposed=true;if(stageMax>0)stageActive=Math.max(0,stageActive-1);clearTimeout(timeout);clearTimeout(duration);live?.close()};
    const fail=(message:string)=>{send({type:'error',message});peer.close(1011,'Gemini Live interrompido');cleanup()};
    const timeout=setTimeout(()=>fail('O Gemini nÃ£o respondeu Ã  conexÃ£o. Verifique a rede e tente novamente.'),20000);
-   const duration=setTimeout(()=>{send({type:'error',message:'SessÃ£o de 10 minutos encerrada. VocÃª pode iniciar outra conversa.'});peer.close(1000);cleanup()},600000);
+   const duration=setTimeout(()=>{send({type:'error',message:stageMax>0?'Tempo de teste encerrado. Você pode iniciar outra conversa.':'Sessão de 10 minutos encerrada. Você pode iniciar outra conversa.'});peer.close(1000);cleanup()},stageMax>0?stageMax*1000:600000);
    const activate=()=>{if(!live||!setup||disposed||ready)return;ready=true;clearTimeout(timeout);send({type:'ready'});live.sendClientContent({turns:[{role:'user',parts:[{text:'Cumprimente em portuguÃªs brasileiro em uma frase curta e faÃ§a uma pergunta simples em inglÃªs para comeÃ§armos.'}]}],turnComplete:true})};
    peer.on('close',cleanup);peer.on('error',cleanup);
    peer.on('message',bytes=>{

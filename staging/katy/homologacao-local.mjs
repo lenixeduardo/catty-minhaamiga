@@ -13,6 +13,10 @@ const online=process.env.CATTY_STAGE_MODE==='render';
 const publicURL=online?new URL(process.env.RENDER_EXTERNAL_URL||process.env.CATTY_STAGE_ORIGIN||''):null;
 if(publicURL)assert.equal(publicURL.protocol,'https:');
 const invite=online?process.env.CATTY_STAGE_INVITE||'':'';
+const testGeminiKey=online?(process.env.CATTY_GEMINI_TEST_KEY||''):'';
+delete process.env.CATTY_GEMINI_TEST_KEY;
+const frontendOrigin='https://katy-homologacao.vercel.app';
+
 if(online){assert(invite.length>=24,'Configure CATTY_STAGE_INVITE (24 caracteres ou mais).');assert((process.env.CATTY_DEMO_PASSWORD||'').length>=16,'Configure CATTY_DEMO_PASSWORD (16 caracteres ou mais).');}
 const gateCookie=randomBytes(32).toString('hex');
 let stageHttp, stageReady=false;
@@ -56,13 +60,40 @@ function stageRequest(req,res){
    });return;
  }
  if(url.pathname==='/__katy_config'&&req.method==='GET'){
-   return res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify({publishableKey:anon}));
+   return res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify({publishableKey:anon,voiceAvailable:Boolean(testGeminiKey)}));
  }
  // Cadastro, recuperação e admin são validados no roteiro local; não são expostos na prévia mobile.
  if(/^\/auth\/v1\/(?:signup|recover|otp|admin|resend|verify)(?:\/|$)/.test(url.pathname))return res.writeHead(403).end('Use a conta fictícia de teste.');
  const port=/^\/(?:auth|rest)\/v1(?:\/|$)/.test(url.pathname)?ports.gateway:ports.app;
  const up=request({host:'127.0.0.1',port,path:url.pathname+url.search,method:req.method,headers:{...req.headers,host:'127.0.0.1:'+port}},r=>{res.writeHead(r.statusCode,{...r.headers,'cache-control':'private, no-store','x-robots-tag':'noindex, nofollow'});r.pipe(res)});
  up.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()});req.pipe(up);
+}
+
+function stageUpgrade(req,socket,head){
+ let u;
+ try{u=new URL(req.url,publicURL)}catch{socket.destroy();return;}
+ const origin=req.headers.origin;
+ if(!stageReady||!testGeminiKey||![publicURL.origin,frontendOrigin].includes(origin)||
+    u.pathname!=='/api/live'||u.searchParams.size!==1||!/^[a-f0-9]{64}$/.test(u.searchParams.get('ticket')??'')){
+   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;
+ }
+ const tunnel=request({host:'127.0.0.1',port:ports.app,path:u.pathname+u.search,method:'GET',headers:{
+  'Host':'127.0.0.1:'+ports.app,'Origin':origin,'Upgrade':'websocket','Connection':'Upgrade',
+  'Sec-WebSocket-Key':req.headers['sec-websocket-key']||'','Sec-WebSocket-Version':req.headers['sec-websocket-version']||''
+ }});
+ tunnel.on('response',r=>{r.resume();socket.end('HTTP/1.1 '+r.statusCode+' Rejected\r\nConnection: close\r\n\r\n');});
+ tunnel.on('upgrade',(r,peer,upHead)=>{
+  const accept=r.headers['sec-websocket-accept'];
+  if(!accept||socket.destroyed){peer.destroy();socket.destroy();return;}
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n');
+  if(upHead.length)socket.write(upHead);if(head.length)peer.write(head);
+  peer.on('error',()=>socket.destroy());socket.on('error',()=>peer.destroy());
+  peer.on('close',()=>socket.destroy());socket.on('close',()=>peer.destroy());
+  peer.pipe(socket);socket.pipe(peer);
+ });
+ tunnel.on('error',()=>socket.destroy());socket.on('error',()=>tunnel.destroy());
+ socket.on('close',()=>tunnel.destroy());
+ tunnel.setTimeout(8000,()=>tunnel.destroy());tunnel.end();
 }
 
 async function preparePreviewAssets(){
@@ -87,6 +118,7 @@ async function preparePreviewAssets(){
 try {
  if(online){
    stageHttp=createServer(stageRequest);
+   stageHttp.on('upgrade',stageUpgrade);
    await new Promise((resolve,reject)=>{stageHttp.once('error',reject);stageHttp.listen(Number(process.env.PORT||10000),process.env.CATTY_STAGE_BIND||'0.0.0.0',resolve)});
  }
  await pg.initialise();
@@ -118,7 +150,7 @@ try {
  console.log('OK: Auth real subiu e as duas migrações foram aplicadas no PostgreSQL isolado.');
  run('rest','./bin/postgrest',[],{PGRST_DB_URI:database('authenticator'),PGRST_DB_SCHEMAS:'public',PGRST_DB_ANON_ROLE:'anon',PGRST_JWT_SECRET:jwt,PGRST_SERVER_HOST:'127.0.0.1',PGRST_SERVER_PORT:String(ports.rest)});
  await ready(uri(ports.gateway)+'/rest/v1/');
- const appEnv={NODE_ENV:'production',PORT:String(ports.app),DEV_GUEST_MODE:'false',ALLOWED_ORIGINS:publicURL?uri(ports.app)+','+publicURL.origin:uri(ports.app),SUPABASE_URL:uri(ports.gateway),SUPABASE_PUBLISHABLE_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,VITE_SUPABASE_URL:publicURL?.origin||uri(ports.gateway),VITE_SUPABASE_PUBLISHABLE_KEY:anon,GEMINI_API_KEY:''};
+ const appEnv={NODE_ENV:'production',PORT:String(ports.app),DEV_GUEST_MODE:'false',ALLOWED_ORIGINS:publicURL?[uri(ports.app),publicURL.origin,frontendOrigin].join(','):uri(ports.app),SUPABASE_URL:uri(ports.gateway),SUPABASE_PUBLISHABLE_KEY:anon,SUPABASE_SERVICE_ROLE_KEY:service,VITE_SUPABASE_URL:publicURL?.origin||uri(ports.gateway),VITE_SUPABASE_PUBLISHABLE_KEY:anon,GEMINI_API_KEY:testGeminiKey,CATTY_STAGE_VOICE_MAX_SECONDS:'120'};
  if(online) await preparePreviewAssets();
  else execFileSync('npm',['run','build'],{cwd:app,env:{...process.env,...appEnv},stdio:'ignore'});
  run('catty',process.execPath,['--import','tsx','server/index.ts'],appEnv,app);
@@ -178,8 +210,8 @@ try {
  const login=await http(ports.app,'/api/auth/password','POST',{username:a.handle,password:newPass},anon,{Origin:uri(ports.app)});assert.equal(login.status,200);
  console.log('OK: recuperação por e-mail e nova senha aceitas pelo backend Catty.');
  const noGemini=await http(ports.app,'/api/realtime-token','POST',{level:'B2',toneLevel:2},b.token,{Origin:uri(ports.app)});
- assert.equal(noGemini.status,503,'Voz sem credencial deve falhar com código controlado');
- console.log('OK: indisponibilidade da voz retorna 503 sem credencial. Gemini real não testado.');
+ assert.equal(noGemini.status,testGeminiKey?200:503,'Emissão de acesso à voz respeita a configuração.');
+ console.log(testGeminiKey?'OK: acesso autenticado à voz emitido; sem chamada ao provedor durante o startup.':'OK: voz desativada.');
  if(online){
    stageReady=true;
    console.log('Prévia restrita disponível; sem Gemini e sem e-mail externo.');
