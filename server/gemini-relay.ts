@@ -3,6 +3,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality, type Session } from '@google/genai';
 import { randomBytes } from 'node:crypto';
 import { buildCattyCoreInstruction, type CattyToneLevel } from './prompts/catty-core.js';
+import { learningPrompt, type LearningCounts } from './learning-context.js';
 
 export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
 
@@ -22,14 +23,14 @@ export function voiceError(error: unknown, options?: { active?: boolean }): stri
  return 'A conexão com Gemini Live foi interrompida. Tente novamente em instantes.';
 }
 
-export type TicketEntry = {level:string, toneLevel: CattyToneLevel, expires:number};
+export type TicketEntry = {level:string, toneLevel: CattyToneLevel, expires:number, counts?: LearningCounts};
 
 export function createTickets() {
  const entries=new Map<string,TicketEntry>();
  const cleanup=()=>{const now=Date.now();for(const [key,item] of entries)if(item.expires<now)entries.delete(key);};
  setInterval(cleanup,30000).unref?.();
  return {
-  issue(level:string, toneLevel: CattyToneLevel = 1){cleanup();if(entries.size>=1000)throw Error('Muitas conexões pendentes');const value=randomBytes(32).toString('hex');entries.set(value,{level, toneLevel, expires:Date.now()+60000});return value},
+  issue(level:string, toneLevel: CattyToneLevel = 1, counts?: LearningCounts){cleanup();if(entries.size>=1000)throw Error('Muitas conexões pendentes');const value=randomBytes(32).toString('hex');entries.set(value,{level, toneLevel, expires:Date.now()+60000, ...(counts ? {counts} : {})});return value},
   consume(value:string){cleanup();const entry=entries.get(value);entries.delete(value);return entry&&entry.expires>Date.now()?entry:null},
  };
 }
@@ -80,7 +81,7 @@ export function attachGeminiRelay(server:Server,tickets:ReturnType<typeof create
     const toneLevel = ((ticket as TicketEntry).toneLevel ?? 1) as CattyToneLevel;
     const systemInstruction = `${buildCattyCoreInstruction(toneLevel)}
 Nível do aluno: ${ticket.level}.
-Contexto: conversa bilíngue (pt-BR + inglês). Aceite mistura livre de idiomas. Entenda por intenção mesmo com transcrição imperfeita. Nunca exija inglês puro. Responda no idioma mais natural para o contexto, prioritizando pt-BR.`;
+Contexto: conversa bilíngue (pt-BR + inglês). Aceite mistura livre de idiomas. Entenda por intenção mesmo com transcrição imperfeita. Nunca exija inglês puro. Responda no idioma mais natural para o contexto, prioritizando pt-BR.${learningPrompt(ticket.counts)}`;
     void ai.live.connect({model,config:{responseModalities:[Modality.AUDIO],systemInstruction,inputAudioTranscription:{},outputAudioTranscription:{},speechConfig:{languageCode:'pt-BR',voiceConfig:{prebuiltVoiceConfig:{voiceName:'Kore'}}}},callbacks:{onmessage:message=>{if(disposed)return;if(message.setupComplete){setup=true;activate()}const content=message.serverContent;if(!content)return;if(content.interrupted)send({type:'interrupted'});for(const part of content.modelTurn?.parts||[])if(part.inlineData?.data&&part.inlineData.mimeType?.startsWith('audio/pcm'))send({type:'audio',data:part.inlineData.data,sampleRate:Number(part.inlineData.mimeType.match(/rate=(\d+)/)?.[1]||24000)});if(content.inputTranscription?.text)send({type:'transcript',who:'Você',text:content.inputTranscription.text});if(content.outputTranscription?.text)send({type:'transcript',who:'Catty',text:content.outputTranscription.text});if(content.turnComplete)send({type:'turnComplete'});},onerror:error=>{console.warn(`[gemini-relay] error (active=${ready}, model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:ready}))},onclose:event=>{if(disposed)return;if(event.code!==1000){console.warn(`[gemini-relay] close (active=${ready}, model=${model}, code=${event.code}): ${sanitizeRelayReason(event.reason)}`);send({type:'error',message:voiceError(event.reason,{active:ready})})}peer.close(1000);cleanup()},}}).then(session=>{live=session;if(disposed)session.close();else activate()}).catch(error=>{console.warn(`[gemini-relay] connect failed (model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:false}))});
   });
  });

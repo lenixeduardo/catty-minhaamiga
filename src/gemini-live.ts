@@ -34,10 +34,13 @@ export class GeminiVoice {
   this.capture.port.onmessage=event=>{if(this.ready&&!this.muted&&this.socket?.readyState===WebSocket.OPEN&&this.socket.bufferedAmount<65536)this.socket.send(JSON.stringify({type:'audio',data:encodePcm(event.data)}))};
   this.captureReady=true;this.activate();
  }
- async start(ticket:string|Promise<string>){
+ async start(ticket:string|Promise<string>,options?:{textOnly?:boolean}){
   if(this.disposed)return;
   try{
-   await Promise.all([this.prepareCapture(),Promise.resolve(ticket).then(value=>{if(!this.disposed)this.connect(value)})]);
+   const captureTask=options?.textOnly
+    ?Promise.resolve().then(()=>{if(this.disposed)return;void this.context.resume().catch(()=>{});this.captureReady=true;this.activate()})
+    :this.prepareCapture();
+   await Promise.all([captureTask,Promise.resolve(ticket).then(value=>{if(!this.disposed)this.connect(value)})]);
   }catch(error){this.close();throw error}
  }
  private connect(ticket:string){
