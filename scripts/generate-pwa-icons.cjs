@@ -143,8 +143,7 @@ for(const [name,size,padding] of [
 const favPng = icon(32, .05);
 const favIco = wrapIco(favPng, 32);
 fs.copyFileSync(path.join(target,'apple-touch-icon.png'),path.resolve(__dirname,'../dist/apple-touch-icon.png'));
-for (const dir of [path.resolve(__dirname,'../dist'), path.resolve(__dirname,'../public')]) {
-  fs.writeFileSync(path.join(dir,'favicon.png'), favPng);
-  fs.writeFileSync(path.join(dir,'favicon.ico'), favIco);
-}
-console.log('Ícones PWA e favicon gerados a partir da Catty original ('+width+'x'+height+').');
+const distDir = path.resolve(__dirname, '../dist');
+fs.writeFileSync(path.join(distDir, 'favicon.png'), favPng);
+fs.writeFileSync(path.join(distDir, 'favicon.ico'), favIco);
+console.log('Ícones PWA e favicon gerados em dist/ a partir da Catty original ('+width+'x'+height+').');

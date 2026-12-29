@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: read
@@ -35,7 +35,7 @@ jobs:
           exit "$result"
       - name: Install Playwright Chromium
         run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
+          npm install --no-save --package-lock=false playwright@latest
           npx playwright install --with-deps chromium
       - name: Start static Vite server for landing and app shell
         run: |
@@ -55,11 +55,11 @@ jobs:
         continue-on-error: true
         run: |
           git clone --depth 1 https://github.com/lenixeduardo/Image-to-code.git /tmp/image-to-code
-          python -m pip install --user pillow jsonschema
+          python3 -m pip install --user --break-system-packages pillow jsonschema || python3 -m pip install --user pillow jsonschema
           ln -s "$PWD/node_modules" /tmp/image-to-code/node_modules
           node /tmp/image-to-code/scripts/capture.mjs --url http://127.0.0.1:5173/landing --full-page --out artifacts/e2e/skill --smoke-widths 360,430,768,1024 --allow-warnings
-          python /tmp/image-to-code/scripts/image_inventory.py artifacts/e2e/mobile-viewport.png --out artifacts/e2e/catty-image-inventory.json
-          python /tmp/image-to-code/scripts/image_inventory.py artifacts/e2e/tablet-viewport.png --out artifacts/e2e/catty-tablet-inventory.json
+          python3 /tmp/image-to-code/scripts/image_inventory.py artifacts/e2e/mobile-viewport.png --out artifacts/e2e/catty-image-inventory.json
+          python3 /tmp/image-to-code/scripts/image_inventory.py artifacts/e2e/tablet-viewport.png --out artifacts/e2e/catty-tablet-inventory.json
       - name: Archive tracked repo for independent local verification
         run: |
           mkdir -p artifacts/e2e
