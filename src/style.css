@@ -17,3 +17,34 @@
 
 /* Safe areas para PWAs instalados no iOS e Android. */
 @supports (padding: env(safe-area-inset-bottom)) {main{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}}
+
+/* Login, cadastro e recuperação de senha integrados ao visual da Catty. */
+.catty-dialog{max-height:calc(100dvh - 2rem);overflow:auto;overscroll-behavior:contain}
+.catty-dialog h2{margin:0}
+.catty-auth-subtitle{margin:10px 0 18px;font-size:14px;line-height:1.5;color:var(--muted)}
+.catty-dialog .catty-auth-form{display:grid;gap:14px}
+.catty-dialog .catty-auth-form label{display:grid;gap:6px;margin:0;font-size:14px;font-weight:600;color:#251824}
+.catty-auth-form input{width:100%;min-height:44px;font:inherit;font-size:16px;font-weight:400;border:1px solid #d9cfd4;border-radius:12px;padding:10px 12px;background:#fff;color:#151823}
+.catty-auth-form input:focus{border-color:var(--pink)}
+.catty-field-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.catty-password-wrap{position:relative;display:flex;align-items:center}
+.catty-password-wrap input{padding-right:46px}
+.catty-password-toggle{position:absolute;right:4px;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border:0;border-radius:10px;background:transparent;color:var(--muted)}
+.catty-password-toggle:hover:not(:disabled){color:var(--pink);background:#fff0f5}
+.catty-auth-submit{justify-content:center;width:100%;min-height:46px;font-weight:600;margin-top:4px}
+.catty-dialog .catty-auth-notice{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:#edfdf5;color:#116443;font-size:13px;line-height:1.5;font-weight:500}
+.catty-dialog .catty-auth-error{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:#fff0f4;color:#ae1645;font-size:13px;line-height:1.5;font-weight:500}
+.catty-dialog .catty-auth-footer{display:grid;justify-content:stretch;align-items:stretch;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #f1eff4}
+.catty-auth-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.catty-secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 18px;border:1px solid #f5bfd1;border-radius:24px;background:#fff0f5;color:#ae1645;font-weight:600;font-size:14px}
+.catty-secondary-button:hover:not(:disabled){background:#ffe2ec}
+.catty-link-button{border:0;background:none;padding:4px 2px;color:var(--pink);font-weight:600;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.catty-link-button:hover:not(:disabled){color:#c8164f}
+.header-login-button{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:8px 14px;border:1px solid #f5bfd1;border-radius:20px;background:#fff0f5;color:#ae1645;font-size:13px;font-weight:600}
+.header-login-button:hover{background:#ffe2ec}
+.profile-auth-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:18px 0}
+.auth-banner{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#edfdf5;color:#116443;padding:12px 16px;border-radius:14px;margin:8px 0;font-size:13px}
+.auth-banner button{border:0;background:none;color:inherit;display:flex;padding:8px}
+.error-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.error-actions .text-button{padding:8px 14px;font-size:13px}
+
