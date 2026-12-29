@@ -56,9 +56,5 @@
 .catty-account{display:grid;justify-items:start;gap:10px;margin:20px 0;max-width:420px}
 .catty-account .catty-auth-form{display:grid;gap:10px;width:100%}
 .catty-account .catty-auth-form label{display:grid;gap:6px;font-size:14px;font-weight:600;color:#251824}
-.catty-3d-stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:pan-y;opacity:.92;transition:opacity .25s ease}
-.catty-3d-stage.is-ready{opacity:1}
-.catty-3d-stage canvas{width:100%!important;height:100%!important;display:block}
-
 
 
