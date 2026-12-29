@@ -118,6 +118,21 @@ function icon(size,padding) {
   header[8]=8;header[9]=6;header[10]=0;header[11]=0;header[12]=0;
   return Buffer.concat([signature,chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(scan,{level:9})),chunk('IEND',Buffer.alloc(0))]);
 }
+function wrapIco(pngBytes, size) {
+  const header = Buffer.alloc(22);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // ICO type
+  header.writeUInt16LE(1, 4); // 1 image
+  header[6] = size >= 256 ? 0 : size;
+  header[7] = size >= 256 ? 0 : size;
+  header[8] = 0; // color palette
+  header[9] = 0; // reserved
+  header.writeUInt16LE(1, 10); // color planes
+  header.writeUInt16LE(32, 12); // bits per pixel
+  header.writeUInt32LE(pngBytes.length, 14);
+  header.writeUInt32LE(22, 18); // image offset
+  return Buffer.concat([header, pngBytes]);
+}
 fs.mkdirSync(target,{recursive:true});
 for(const [name,size,padding] of [
   ['icon-192.png',192,.07],
@@ -125,5 +140,11 @@ for(const [name,size,padding] of [
   ['icon-maskable-512.png',512,.18],
   ['apple-touch-icon.png',180,.08]
 ]) fs.writeFileSync(path.join(target,name),icon(size,padding));
+const favPng = icon(32, .05);
+const favIco = wrapIco(favPng, 32);
 fs.copyFileSync(path.join(target,'apple-touch-icon.png'),path.resolve(__dirname,'../dist/apple-touch-icon.png'));
-console.log('Ícones PWA gerados a partir da Catty original ('+width+'x'+height+').');
+for (const dir of [path.resolve(__dirname,'../dist'), path.resolve(__dirname,'../public')]) {
+  fs.writeFileSync(path.join(dir,'favicon.png'), favPng);
+  fs.writeFileSync(path.join(dir,'favicon.ico'), favIco);
+}
+console.log('Ícones PWA e favicon gerados a partir da Catty original ('+width+'x'+height+').');

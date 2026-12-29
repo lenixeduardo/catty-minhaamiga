@@ -47,4 +47,14 @@
 .auth-banner button{border:0;background:none;color:inherit;display:flex;padding:8px}
 .error-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .error-actions .text-button{padding:8px 14px;font-size:13px}
+.session-timer{font-variant-numeric:tabular-nums;color:var(--muted)}
+.session-timer.warning{color:#ae1645;font-weight:700}
+.save-correction-btn{display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:4px 10px;border:1px solid #f5bfd1;border-radius:999px;background:#fff7fa;color:#ae1645;font-size:11px;font-weight:600}
+.save-correction-btn:hover:not(:disabled){background:#ffe2ec}
+.save-correction-btn.saved{border-color:#a7f3d0;background:#edfdf5;color:#116443;opacity:1}
+.settings-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.catty-account{display:grid;justify-items:start;gap:10px;margin:20px 0;max-width:420px}
+.catty-account .catty-auth-form{display:grid;gap:10px;width:100%}
+.catty-account .catty-auth-form label{display:grid;gap:6px;font-size:14px;font-weight:600;color:#251824}
+
 
