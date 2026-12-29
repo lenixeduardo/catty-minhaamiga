@@ -57,4 +57,9 @@
 .catty-account .catty-auth-form{display:grid;gap:10px;width:100%}
 .catty-account .catty-auth-form label{display:grid;gap:6px;font-size:14px;font-weight:600;color:#251824}
 
-
+/* Avatar 2D fiel com overlays de visemas e piscada travados sobre public/catty.png */
+.cat-scene .catty-2d-stage{position:relative;height:100%;max-width:100%;aspect-ratio:1/1;margin:0 auto;mix-blend-mode:multiply;transform-origin:50% 90%;will-change:transform;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
+.cat-scene .catty-2d-stage img{animation:none!important;mix-blend-mode:normal;pointer-events:none;user-select:none}
+.cat-scene .catty-2d-base{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.cat-scene .catty-2d-overlay{position:absolute;object-fit:fill;display:block;will-change:opacity}
+@media(prefers-reduced-motion:reduce){.cat-scene .catty-2d-stage{transform:none!important}}

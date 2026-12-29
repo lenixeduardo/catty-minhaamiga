@@ -1,4 +1,5 @@
 import {CattySpeechQueue} from './catty-speech';
+import {AudioLipSyncAnalyser,SILENT_LIP_SYNC_SAMPLE,type LipSyncSample} from './catty-lipsync';
 export function encodePcm(samples:Float32Array):string {
  const bytes=new Uint8Array(samples.length*2),view=new DataView(bytes.buffer);
  for(let i=0;i<samples.length;i++){const x=Math.max(-1,Math.min(1,samples[i]));view.setInt16(i*2,Math.round(x<0?x*32768:x*32767),true)}
@@ -8,6 +9,8 @@ type Handlers={speech?:(text:string)=>void;ready:()=>void;transcript:(who:'Catty
 export class GeminiVoice {
  private speech=new CattySpeechQueue();
  private context=new AudioContext({latencyHint:'interactive'});
+ private analyser:AnalyserNode|null=null;
+ private lipSync:AudioLipSyncAnalyser|null=null;
  private socket:WebSocket|null=null;
  private media:MediaStream|null=null;
  private capture:AudioWorkletNode|null=null;
@@ -16,7 +19,18 @@ export class GeminiVoice {
  private cursor=0;private disposed=false;private ready=false;private muted=false;
  private captureReady=false;private serverReady=false;
  private timeout:ReturnType<typeof setTimeout>|undefined;
- constructor(private handlers:Handlers){void this.context.resume().catch(()=>{})}
+ constructor(private handlers:Handlers){
+  if(typeof this.context.createAnalyser==='function'){
+   this.analyser=this.context.createAnalyser();
+   this.analyser.connect(this.context.destination);
+   this.lipSync=new AudioLipSyncAnalyser(this.analyser,this.context.sampleRate||48000);
+  }
+  void this.context.resume().catch(()=>{});
+ }
+ sampleLipSync():LipSyncSample{
+  if(this.disposed||!this.players.size||!this.lipSync)return SILENT_LIP_SYNC_SAMPLE;
+  return this.lipSync.sample();
+ }
  private activate(){
   if(this.disposed||this.ready||!this.captureReady||!this.serverReady)return;
   clearTimeout(this.timeout);this.ready=true;this.handlers.ready();
@@ -62,7 +76,7 @@ export class GeminiVoice {
   const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
   const buffer=this.context.createBuffer(1,raw.length/2,rate),samples=buffer.getChannelData(0);
   for(let i=0;i<samples.length;i++)samples[i]=view.getInt16(i*2,true)/32768;
-  const player=this.context.createBufferSource();player.buffer=buffer;player.connect(this.context.destination);
+  const player=this.context.createBufferSource();player.buffer=buffer;player.connect(this.analyser??this.context.destination);
   const speechId=this.speech.enqueue();
   this.players.add(player);this.handlers.speech?.(this.speech.text);this.handlers.talking(true);
   player.onended=()=>{this.players.delete(player);this.speech.finish(speechId);this.handlers.speech?.(this.speech.text);if(!this.players.size)this.handlers.talking(false)};
@@ -71,5 +85,5 @@ export class GeminiVoice {
  private clearAudio(){for(const player of this.players){player.onended=null;try{player.stop()}catch{}player.disconnect()}this.players.clear();this.speech.reset();this.handlers.speech?.('');this.cursor=0;this.handlers.talking(false)}
  sendText(text:string){if(this.ready&&this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify({type:'text',text:text.slice(0,2000)}))}
  setMuted(value:boolean){this.muted=value;this.media?.getAudioTracks().forEach(track=>track.enabled=!value);if(value&&this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify({type:'audioEnd'}))}
- close(){if(this.disposed)return;this.disposed=true;this.ready=false;clearTimeout(this.timeout);this.capture?.disconnect();this.source?.disconnect();this.media?.getTracks().forEach(track=>track.stop());this.socket?.close();this.clearAudio();void this.context.close().catch(()=>{})}
+ close(){if(this.disposed)return;this.disposed=true;this.ready=false;clearTimeout(this.timeout);this.capture?.disconnect();this.source?.disconnect();this.analyser?.disconnect();this.analyser=null;this.lipSync=null;this.media?.getTracks().forEach(track=>track.stop());this.socket?.close();this.clearAudio();void this.context.close().catch(()=>{})}
 }
