@@ -1,12 +1,10 @@
-import React,{Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import{createRoot}from'react-dom/client';
 import{createClient}from'@supabase/supabase-js';
 import{Mic,MicOff,Square,Settings,Home,ChartNoAxesColumn,User,UserPlus,ArrowUp,Volume2,X,Heart,LogOut,MessageSquare,BookmarkPlus,Check,RefreshCw}from'lucide-react';
 import './style.css';
 import CattyLanding from './landing/CattyLanding';
 import {GeminiVoice} from './gemini-live';
-import {decayLipSyncFrame,type LipSyncFrame} from './audio-lipsync';
-import type {CattyAvatarState} from './avatar/catty-rig-state';
 import {CattySpeechBubble} from './CattySpeechBubble';
 import InstallApp from './InstallApp';
 import {registerCattyPwa} from './pwa';
@@ -31,9 +29,7 @@ import {
   type ChatLine,
 } from './session-helpers';
 
-const Catty3DScene=React.lazy(()=>import('./avatar/Catty3DScene'));
 const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const cattyModelUrl=(import.meta.env.VITE_CATTY_MODEL_URL as string|undefined)?.trim()||undefined;
 const recoveryReturn=isRecoveryReturnUrl(window.location.hash,window.location.search);
 const supabase=url&&key?createClient(url,key):null;
 
@@ -41,7 +37,6 @@ function App(){
 const[status,setStatus]=useState('Pronta para começar');
 const[level,setLevel]=useState('A1');
 const[toneLevel,setToneLevel]=useState<0|1|2>(()=>{try{const v=localStorage.getItem('catty-tone');if(v==='0')return 0;if(v==='2')return 2;return 1;}catch{return 1;}});
-const[avatarMode,setAvatarMode]=useState<'3d'|'2d'>(()=>{try{return localStorage.getItem('catty-avatar-mode')==='2d'?'2d':'3d';}catch{return '3d';}});
 const[active,setActive]=useState(false);
 const[textOnly,setTextOnly]=useState(false);
 const[talking,setTalking]=useState(false);
@@ -279,14 +274,6 @@ const cancelRecovery=()=>{clearRecoveryHash();void supabase?.auth.signOut();setR
 const signOut=()=>{void supabase?.auth.signOut();setAuthNotice('')};
 const sendText=(event:React.FormEvent)=>{event.preventDefault();const text=draft.trim();if(!text||!active||!voice.current)return;voice.current.sendText(text);setLines(v=>[...v,{who:'Você',text}]);setDraft('')};
 
-const sampleLipSync=useCallback((deltaSec:number,out:LipSyncFrame):LipSyncFrame=>{
- if(voice.current)return voice.current.sampleLipSync(deltaSec,out);
- return decayLipSyncFrame(out,deltaSec);
-},[]);
-const updateAvatarMode=(next:'3d'|'2d')=>{setAvatarMode(next);try{localStorage.setItem('catty-avatar-mode',next);}catch{}};
-const avatarState:CattyAvatarState=connecting?'connecting':talking?'speaking':thinking?'thinking':listening&&active?'listening':'idle';
-const cattyAlt='Catty, gatinha de pelagem creme e olhos castanhos com uma coleira de coração';
-const cattyFallback=<img src="/catty.png" alt={cattyAlt} draggable={false}/>;
 const showSpeechBubble=active&&(talking||Boolean(speechText));
 const nearSessionLimit=active&&sessionSeconds>=SESSION_WARNING_SECONDS;
 
@@ -297,7 +284,7 @@ return <main className={active||lines.length?'has-conversation':''}>
 {showSpeechBubble
  ?<CattySpeechBubble speaking={showSpeechBubble} text={speechText}/>
  :<div className="welcome-bubble"><p>{active?(thinking?'Catty pensando...':textOnly?'Modo só texto ativo!':listening?'Catty está ouvindo. Pode falar!':'Tô aqui. Pode falar!'):(lines.length?'Bora continuar a conversa?':'Bora praticar inglês?')}<br/>{active?(thinking?'Um instante...':textOnly?'Digite no chat ao lado.':listening?'Uma frase de cada vez.':'Tô aqui.'):(lines.length?'Fala alguma coisa aí.':'Fala alguma coisa aí.')}</p><Volume2 size={20} aria-hidden="true"/></div>}
-<div className={'cat-scene '+(talking?'is-speaking':thinking?'is-thinking':listening&&active?'is-listening':'')} aria-live="polite">{avatarMode==='3d'?<Suspense fallback={cattyFallback}><Catty3DScene state={avatarState} sampleLipSync={sampleLipSync} alt={cattyAlt} modelUrl={cattyModelUrl}/></Suspense>:cattyFallback}<div className="cat-status"><span className={'status-dot '+(talking?'speaking':thinking?'thinking':listening&&active?'listening':'idle')}/><span>{connecting?'Conectando...':talking?'Falando':thinking?'Pensando':textOnly&&active?'Só texto':listening&&active?'Ouvindo':'Pronta'}</span></div></div>
+<div className={'cat-scene '+(talking?'is-speaking':thinking?'is-thinking':listening&&active?'is-listening':'')} aria-live="polite"><img src="/catty.png" alt="Catty, gatinha de pelagem creme e olhos castanhos com uma coleira de coração" draggable={false}/><div className="cat-status"><span className={'status-dot '+(talking?'speaking':thinking?'thinking':listening&&active?'listening':'idle')}/><span>{connecting?'Conectando...':talking?'Falando':thinking?'Pensando':textOnly&&active?'Só texto':listening&&active?'Ouvindo':'Pronta'}</span></div></div>
 <div className="voice-controls"><div className="control-row"><button className="icon-button secondary-control" aria-label={muted?'Ativar microfone':'Silenciar microfone'} disabled={!active||textOnly} onClick={toggleMute}>{muted||textOnly?<MicOff/>:<Mic/>}</button><button className={'record-button '+(active?'recording':'')} disabled={!accessReady||connecting} onClick={active?stop:()=>void start({textOnly:false})} aria-label={active?'Encerrar conversa':'Começar conversa'}>{active?<Square fill="currentColor" size={28}/>:<Mic size={35}/>}</button>{!active?<button className="icon-button secondary-control" aria-label="Conversar só por texto" title="Conversar só por texto (sem microfone)" disabled={!accessReady||connecting} onClick={()=>void start({textOnly:true})}><MessageSquare size={21}/></button>:<button className="icon-button secondary-control" aria-label="Configurar nível de inglês" onClick={()=>setSettingsOpen(true)}><Settings size={22}/></button>}</div><p className="control-caption">{connecting?'Conectando…':active?'Toque para encerrar':'Toque para falar'}<span>{active?status:'(ou use o chat só por texto)'}</span></p><p className="connection-state" role="status"><i className={active?'online':''}/>{accessReady?status:'Preparando a Catty…'}{active&&<span className={'session-timer'+(nearSessionLimit?' warning':'')}> · {formatSessionTimer(sessionSeconds)} / {formatSessionTimer(SESSION_MAX_SECONDS)}</span>}</p></div></section>
 <section className="chat" aria-label="Conversa e transcrição"><div className="chat-header"><img src="/catty.png" alt=""/><div><h1>Catty <span className={active?'online-dot':'offline-dot'}/></h1><p>{active?(textOnly?'Online · modo só texto':'Online · ouvindo você'):'Sua amiga para praticar inglês'}</p></div><span className="level-badge">{level}</span></div><div className="messages" aria-live="polite">{lines.length?lines.map((line,index)=><div className={'message '+(line.who==='Você'?'from-user':'from-catty')} key={index}>{line.who==='Catty'&&<img src="/catty.png" alt=""/>}<div><span className="speaker">{line.who}</span><p>{line.text}</p>{line.who==='Catty'&&userId&&supabase&&<button type="button" className={'save-correction-btn'+(savedLines[index]?' saved':'')} disabled={accountBusy||Boolean(savedLines[index])} onClick={()=>void saveLineCorrection(index)}>{savedLines[index]?<><Check size={13}/>Salva na memória</>:<><BookmarkPlus size={13}/>Salvar correção</>}</button>}</div></div>):<div className="chat-empty"><Heart size={26}/><h2>Uma conversa de cada vez.</h2><p>Toque no microfone ou no botão de texto para começar.<br/>Suas falas e as respostas da Catty aparecem aqui.</p><span>English + Português · Sem filtro · 18+</span></div>}<div ref={messagesEnd}/></div><form className="composer" onSubmit={sendText}><Mic size={22}/><input aria-label="Mensagem para Catty" placeholder={active?'Fale ou escreva em inglês…':'Inicie a conversa para escrever…'} value={draft} disabled={!active} onChange={e=>setDraft(e.target.value)}/><button aria-label="Enviar mensagem" disabled={!active||!draft.trim()}><ArrowUp size={23}/></button></form></section></div>
 :view==='progress'?<ProgressPage account={account} level={level} userId={userId} guest={guestMode} loading={accountLoading} busy={accountBusy} error={accountError} notice={accountNotice} visitCounts={{sent:lines.filter(l=>l.who==='Você').length,received:lines.filter(l=>l.who==='Catty').length}} onPractice={()=>setView('home')} onSignIn={()=>openAuth('login')} onRetry={()=>{if(userId)void refreshAccount(userId,scope.current)}} onSave={addCorrection} onClear={clearMemory}/>
@@ -311,7 +298,6 @@ return <main className={active||lines.length?'has-conversation':''}>
 {authOpen&&<CattyAuth supabase={supabase} initialMode={authMode} recovery={recovery} onClose={closeAuth} onCancelRecovery={cancelRecovery}/>}
 {settingsOpen&&<CattyModal id="settings-title" title="Do seu jeito" onClose={()=>setSettingsOpen(false)}><label htmlFor="level">Nível de inglês</label><select id="level" value={level} disabled={active||connecting||accountBusy} onChange={e=>setPreferences(e.target.value,toneLevel)}>{['A1','A2','B1','B2','C1','C2'].map(v=><option key={v}>{v}</option>)}</select>
 <label htmlFor="tone">Intensidade da Catty</label><select id="tone" value={toneLevel} disabled={active||connecting||accountBusy} onChange={e=>setPreferences(level,Number(e.target.value) as 0|1|2)}><option value={0}>Leve (mais didática)</option><option value={1}>Padrão (irônica e divertida)</option><option value={2}>Sem filtro (mais debochada)</option></select>
-<label htmlFor="avatar-mode">Visual da Catty</label><select id="avatar-mode" value={avatarMode} onChange={e=>updateAvatarMode(e.target.value==='2d'?'2d':'3d')}><option value="3d">Avatar 3D animado (com lip-sync)</option><option value="2d">Imagem 2D leve</option></select>
 <p>Personalidade: dá pra controlar aqui. Também dá pra pedir "pega mais leve" por voz.</p><div className="settings-actions"><button type="button" className="catty-secondary-button" onClick={()=>{setSettingsOpen(false);setPrivacyOpen(true)}}>Privacidade das conversas</button><button type="button" className="text-button" onClick={()=>setSettingsOpen(false)}>Pronto</button></div></CattyModal>}
 {privacyOpen&&<CattyModal id="catty-privacy-title" title="Privacidade das conversas" onClose={()=>setPrivacyOpen(false)}><p>Durante a prática, áudio e mensagens são enviados ao Google Gemini para gerar a conversa. A Catty não grava o áudio nem armazena a transcrição integral.</p><p>Sua conta guarda preferências de nível/tom, registros das sessões e apenas as correções que você escolher salvar. Revise ou exclua tudo na aba Progresso. A IA pode cometer erros.</p><p>Saiba mais nos <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">termos da API Gemini</a>.</p><button type="button" className="text-button" onClick={()=>setPrivacyOpen(false)}>Entendi</button></CattyModal>}
 </main>};
