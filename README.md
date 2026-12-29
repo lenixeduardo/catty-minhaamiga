@@ -53,7 +53,7 @@ Crie um arquivo `.env` na raiz com base no `.env.example`:
 ```env
 # Obrigatório
 GEMINI_API_KEY=SUA_CHAVE_DO_GOOGLE_AI_STUDIO
-GEMINI_LIVE_MODEL=gemini-2.5-flash-native-audio-preview-12-2025
+GEMINI_LIVE_MODEL=gemini-live-1
 
 # Servidor
 PORT=3001

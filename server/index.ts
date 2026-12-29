@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
-import { createTickets, attachGeminiRelay } from './gemini-relay.js';
+import { createTickets, attachGeminiRelay, DEFAULT_GEMINI_LIVE_MODEL } from './gemini-relay.js';
 import { createClient } from '@supabase/supabase-js';
 import { buildCattyCoreInstruction, type CattyToneLevel } from './prompts/catty-core.js';
 const app=express();app.use(express.json({limit:'8kb'}));
@@ -102,7 +102,7 @@ app.post('/api/realtime-token',async(req,res)=>{
   const toneLevelRaw = req.body?.toneLevel;
   const toneLevel = (toneLevelRaw === 0 || toneLevelRaw === 2 || toneLevelRaw === '0' || toneLevelRaw === '2') ? (Number(toneLevelRaw) as 0 | 2) : 1;
   res.setHeader('Cache-Control','no-store');
-  res.json({provider:'gemini',value:tickets.issue(level, toneLevel),model:process.env.GEMINI_LIVE_MODEL||'gemini-2.5-flash-native-audio-preview-12-2025'});
+  res.json({provider:'gemini',value:tickets.issue(level, toneLevel),model:process.env.GEMINI_LIVE_MODEL||DEFAULT_GEMINI_LIVE_MODEL});
 });
 // Render: frontend, API e WebSocket servidos na mesma origem HTTPS.
 if (process.env.NODE_ENV === 'production') {

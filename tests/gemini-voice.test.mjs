@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {WebSocket} from 'ws';
 import {encodePcm} from '../src/gemini-live.ts';
-import {createTickets,voiceError,attachGeminiRelay} from '../server/gemini-relay.ts';
+import {createTickets,voiceError,attachGeminiRelay,DEFAULT_GEMINI_LIVE_MODEL} from '../server/gemini-relay.ts';
 test('PCM encodes clipped signed 16-bit little endian samples',()=>{
  const raw=Buffer.from(encodePcm(new Float32Array([-2,-1,0,1,2])),'base64');
  assert.deepEqual([...raw],[0,128,0,128,0,0,255,127,255,127]);
@@ -20,6 +20,12 @@ test('quota and key errors are actionable and do not echo provider secrets',()=>
  assert.match(voiceError(Error('429 RESOURCE_EXHAUSTED fake-secret')),/Cota do Gemini/);
  assert.match(voiceError(Error('403 API_KEY_INVALID fake-secret')),/GEMINI_API_KEY/);
  assert.doesNotMatch(voiceError(Error('unknown fake-secret')),/fake-secret/);
+});
+test('not-supported errors report model config only before session becomes active',()=>{
+ assert.equal(DEFAULT_GEMINI_LIVE_MODEL,'gemini-live-1');
+ assert.match(voiceError('Operation is not supported',{active:false}),/GEMINI_LIVE_MODEL/);
+ assert.match(voiceError('Operation is not supported',{active:true}),/conexão com Gemini Live foi interrompida/);
+ assert.doesNotMatch(voiceError('Operation is not supported',{active:true}),/GEMINI_LIVE_MODEL/);
 });
 test('WebSocket relay refuses cross-origin or unauthenticated connections without calling Google',async t=>{
  const server=createServer();attachGeminiRelay(server,createTickets(),'test');server.listen(0,'127.0.0.1');await once(server,'listening');
