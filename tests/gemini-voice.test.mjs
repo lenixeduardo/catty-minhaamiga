@@ -4,7 +4,8 @@ import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {WebSocket} from 'ws';
 import {encodePcm} from '../src/gemini-live.ts';
-import {createTickets,voiceError,attachGeminiRelay,DEFAULT_GEMINI_LIVE_MODEL} from '../server/gemini-relay.ts';
+import {createTickets,voiceError,attachGeminiRelay,DEFAULT_GEMINI_LIVE_MODEL,DEFAULT_VAD_CONFIG} from '../server/gemini-relay.ts';
+import {buildCattyCoreInstruction} from '../server/prompts/catty-core.ts';
 test('PCM encodes clipped signed 16-bit little endian samples',()=>{
  const raw=Buffer.from(encodePcm(new Float32Array([-2,-1,0,1,2])),'base64');
  assert.deepEqual([...raw],[0,128,0,128,0,0,255,127,255,127]);
@@ -26,6 +27,21 @@ test('not-supported errors report model config only before session becomes activ
  assert.match(voiceError('Operation is not supported',{active:false}),/GEMINI_LIVE_MODEL/);
  assert.match(voiceError('Operation is not supported',{active:true}),/conexão com Gemini Live foi interrompida/);
  assert.doesNotMatch(voiceError('Operation is not supported',{active:true}),/GEMINI_LIVE_MODEL/);
+});
+test('VAD config uses learner-friendly silence window and high start sensitivity',()=>{
+ assert.equal(DEFAULT_VAD_CONFIG.startOfSpeechSensitivity,'START_SENSITIVITY_HIGH');
+ assert.equal(DEFAULT_VAD_CONFIG.endOfSpeechSensitivity,'END_SENSITIVITY_LOW');
+ assert.ok(DEFAULT_VAD_CONFIG.silenceDurationMs>=1000&&DEFAULT_VAD_CONFIG.silenceDurationMs<=1500);
+ assert.ok(DEFAULT_VAD_CONFIG.prefixPaddingMs>=100);
+});
+test('Catty core prompt enforces age with to be in all persons, profession articles, and clean English models',()=>{
+ for(const tone of [0,1,2]){
+  const prompt=buildCattyCoreInstruction(tone);
+  assert.match(prompt,/She is 22 years old/i);
+  assert.match(prompt,/JAMAIS "She has 22"/i);
+  assert.match(prompt,/She is a student/i);
+  assert.match(prompt,/You are 28/i);
+ }
 });
 test('WebSocket relay refuses cross-origin or unauthenticated connections without calling Google',async t=>{
  const server=createServer();attachGeminiRelay(server,createTickets(),'test');server.listen(0,'127.0.0.1');await once(server,'listening');

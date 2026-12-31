@@ -1,11 +1,22 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, Modality, type Session } from '@google/genai';
+import { EndSensitivity, GoogleGenAI, Modality, StartSensitivity, type Session } from '@google/genai';
 import { randomBytes } from 'node:crypto';
 import { buildCattyCoreInstruction, type CattyToneLevel } from './prompts/catty-core.js';
 import { learningPrompt, type LearningCounts } from './learning-context.js';
 
 export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
+
+/**
+ * VAD otimizado para aprendizes de inglês: detecta início de fala com alta sensibilidade
+ * e aguarda ~1,1 s de silêncio antes de encerrar o turno, evitando cortar o aluno no meio da frase.
+ */
+export const DEFAULT_VAD_CONFIG = {
+  startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+  endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+  prefixPaddingMs: 200,
+  silenceDurationMs: 1100,
+} as const;
 
 function sanitizeRelayReason(error: unknown): string {
  const raw = error instanceof Error ? error.message : String(error ?? '');
@@ -82,7 +93,7 @@ export function attachGeminiRelay(server:Server,tickets:ReturnType<typeof create
     const systemInstruction = `${buildCattyCoreInstruction(toneLevel)}
 Nível do aluno: ${ticket.level}.
 Contexto: conversa bilíngue (pt-BR + inglês). Aceite mistura livre de idiomas. Entenda por intenção mesmo com transcrição imperfeita. Nunca exija inglês puro. Responda no idioma mais natural para o contexto, prioritizando pt-BR.${learningPrompt(ticket.counts)}`;
-    void ai.live.connect({model,config:{responseModalities:[Modality.AUDIO],systemInstruction,inputAudioTranscription:{},outputAudioTranscription:{},speechConfig:{languageCode:'pt-BR',voiceConfig:{prebuiltVoiceConfig:{voiceName:'Kore'}}}},callbacks:{onmessage:message=>{if(disposed)return;if(message.setupComplete){setup=true;activate()}const content=message.serverContent;if(!content)return;if(content.interrupted)send({type:'interrupted'});for(const part of content.modelTurn?.parts||[])if(part.inlineData?.data&&part.inlineData.mimeType?.startsWith('audio/pcm'))send({type:'audio',data:part.inlineData.data,sampleRate:Number(part.inlineData.mimeType.match(/rate=(\d+)/)?.[1]||24000)});if(content.inputTranscription?.text)send({type:'transcript',who:'Você',text:content.inputTranscription.text});if(content.outputTranscription?.text)send({type:'transcript',who:'Catty',text:content.outputTranscription.text});if(content.turnComplete)send({type:'turnComplete'});},onerror:error=>{console.warn(`[gemini-relay] error (active=${ready}, model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:ready}))},onclose:event=>{if(disposed)return;if(event.code!==1000){console.warn(`[gemini-relay] close (active=${ready}, model=${model}, code=${event.code}): ${sanitizeRelayReason(event.reason)}`);send({type:'error',message:voiceError(event.reason,{active:ready})})}peer.close(1000);cleanup()},}}).then(session=>{live=session;if(disposed)session.close();else activate()}).catch(error=>{console.warn(`[gemini-relay] connect failed (model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:false}))});
+    void ai.live.connect({model,config:{responseModalities:[Modality.AUDIO],systemInstruction,inputAudioTranscription:{},outputAudioTranscription:{},realtimeInputConfig:{automaticActivityDetection:{...DEFAULT_VAD_CONFIG}},speechConfig:{languageCode:'pt-BR',voiceConfig:{prebuiltVoiceConfig:{voiceName:'Kore'}}}},callbacks:{onmessage:message=>{if(disposed)return;if(message.setupComplete){setup=true;activate()}const content=message.serverContent;if(!content)return;if(content.interrupted)send({type:'interrupted'});for(const part of content.modelTurn?.parts||[])if(part.inlineData?.data&&part.inlineData.mimeType?.startsWith('audio/pcm'))send({type:'audio',data:part.inlineData.data,sampleRate:Number(part.inlineData.mimeType.match(/rate=(\d+)/)?.[1]||24000)});if(content.inputTranscription?.text)send({type:'transcript',who:'Você',text:content.inputTranscription.text});if(content.outputTranscription?.text)send({type:'transcript',who:'Catty',text:content.outputTranscription.text});if(content.turnComplete)send({type:'turnComplete'});},onerror:error=>{console.warn(`[gemini-relay] error (active=${ready}, model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:ready}))},onclose:event=>{if(disposed)return;if(event.code!==1000){console.warn(`[gemini-relay] close (active=${ready}, model=${model}, code=${event.code}): ${sanitizeRelayReason(event.reason)}`);send({type:'error',message:voiceError(event.reason,{active:ready})})}peer.close(1000);cleanup()},}}).then(session=>{live=session;if(disposed)session.close();else activate()}).catch(error=>{console.warn(`[gemini-relay] connect failed (model=${model}): ${sanitizeRelayReason(error)}`);fail(voiceError(error,{active:false}))});
   });
  });
 }
