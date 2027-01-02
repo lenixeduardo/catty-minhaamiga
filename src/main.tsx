@@ -256,7 +256,8 @@ const start=async(options?:{textOnly?:boolean})=>{
    if(voice.current!==current){void supabase.from('practice_sessions').update({ended_at:new Date().toISOString()}).eq('id',saved.id);return}
    sessionId.current=saved.id;
   }
-  if(voice.current===current)await current.start(payload.value,{textOnly:useTextOnly});
+  const target=payload.transport==='ephemeral'?{mode:'ephemeral' as const,token:String(payload.value),model:typeof payload.model==='string'?payload.model:undefined}:String(payload.value);
+  if(voice.current===current)await current.start(target,{textOnly:useTextOnly});
  }catch(e){
   if(voice.current===current){
    stop();
